@@ -1,0 +1,6 @@
+# Ignore uploaded images folder
+uploads/
+
+# Keep the folder structure
+!uploads/.gitkeep
+

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Collections</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Collections</h1>
+        <div class="header-actions" id="headerActions">
+          <input type="file" id="importInput" accept=".html" style="display: none;">
+          <button id="togglePreviewBtn" class="icon-btn icon-btn-toggle" title="Toggle preview mode">
+            <span>Preview</span>
+          </button>
+          <button id="importBtn" class="icon-btn icon-btn-secondary" title="Import Chrome bookmarks">
+            <span>⬇ Import</span>
+          </button>
+          <button id="addFolderBtn" class="icon-btn" title="Add new collection">
+            <span>+ New</span>
+          </button>
+        </div>
+    </header>
+    
+    <!-- Multi-select toolbar -->
+    <div class="multi-select-toolbar" id="multiSelectToolbar" style="display: none;">
+      <div class="toolbar-info">
+        <span id="selectedCount">0</span> selected
+      </div>
+      <div class="toolbar-actions">
+        <button id="moveSelectedBtn" class="toolbar-btn">Move to...</button>
+        <button id="deleteSelectedBtn" class="toolbar-btn btn-danger">Delete</button>
+        <button id="cancelSelectBtn" class="toolbar-btn">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Save current tab section -->
+    <div class="save-section">
+      <div class="current-tab-info">
+        <div class="tab-details">
+          <div class="tab-title" id="currentTabTitle">Loading...</div>
+        </div>
+      </div>
+      <div class="save-controls">
+        <button id="saveTabBtn" class="btn btn-primary btn-save-main">Save</button>
+      </div>
+    </div>
+
+    <!-- Search section -->
+    <div class="search-section">
+      <input type="text" id="searchInput" class="search-input" placeholder="Search collections and sites...">
+      <button id="clearSearchBtn" class="clear-search-btn" style="display: none;">&times;</button>
+    </div>
+
+    <!-- Folders display -->
+    <div class="folders-container" id="foldersContainer">
+      <!-- Folders will be dynamically inserted here -->
+    </div>
+
+    <!-- Empty state -->
+    <div class="empty-state" id="emptyState">
+      <p>No collections yet</p>
+      <p class="empty-subtitle">Create a collection to start organizing your sites</p>
+    </div>
+  </div>
+
+  <!-- Modal for creating/editing collection -->
+  <div id="folderModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="modalTitle">Create New Collection</h2>
+        <button class="close-btn" id="closeModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label for="folderNameInput">Collection Name</label>
+        <input type="text" id="folderNameInput" placeholder="Enter collection name..." maxlength="50">
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="cancelBtn">Cancel</button>
+        <button class="btn btn-primary" id="saveFolderBtn">Save Collection</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for saving to collection -->
+  <div id="saveToCollectionModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Save to Collection</h2>
+        <button class="close-btn" id="closeSaveModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label for="siteNameInput">Site Name</label>
+        <input type="text" id="siteNameInput" placeholder="Enter site name..." maxlength="100">
+        
+        <label for="siteUrlDisplay" style="margin-top: 12px;">URL</label>
+        <div id="siteUrlDisplay" class="site-url-display"></div>
+        
+        <label style="margin-top: 16px;">Choose a collection:</label>
+        <div id="collectionsList" class="collections-list">
+          <!-- Collections will be dynamically inserted here -->
+        </div>
+        <div class="divider">or</div>
+        <button class="btn btn-secondary btn-full" id="createNewFromSave">+ Create New Collection</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for site preview -->
+  <div id="previewModal" class="modal">
+    <div class="modal-content preview-modal-content">
+      <div class="modal-header">
+        <h2 id="previewTitle">Site Preview</h2>
+        <button class="close-btn" id="closePreviewModal">&times;</button>
+      </div>
+      <div class="modal-body preview-body">
+        <div class="preview-viewport">
+          <iframe id="previewFrame" sandbox="allow-scripts allow-same-origin"></iframe>
+          <div class="preview-loading">Loading preview...</div>
+          <div class="preview-error" style="display: none;">
+            <p>Preview not available</p>
+            <p style="font-size: 13px; opacity: 0.7;">Some sites don't allow embedding</p>
+          </div>
+        </div>
+        <div class="preview-actions">
+          <button class="btn btn-primary" id="openPreviewSite">Open Site</button>
+          <button class="btn btn-secondary" id="closePreviewBtn">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for import options -->
+  <div id="importModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Import Bookmarks</h2>
+        <button class="close-btn" id="closeImportModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="importSummary" style="margin-bottom: 20px; color: #666; white-space: pre-line;"></div>
+        <label style="display: block; font-weight: 600; margin-bottom: 12px;">How would you like to import?</label>
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <button class="btn btn-primary" id="importAddBtn" style="width: 100%; text-align: left; padding: 16px;">
+            <div style="font-weight: 600; margin-bottom: 4px;">Add On</div>
+            <div style="font-size: 13px; opacity: 0.8;">Merge with existing collections</div>
+          </button>
+          <button class="btn btn-secondary" id="importReplaceBtn" style="width: 100%; text-align: left; padding: 16px;">
+            <div style="font-weight: 600; margin-bottom: 4px;">Replace All</div>
+            <div style="font-size: 13px; opacity: 0.8;">Clear existing and import fresh</div>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="cancelImportBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="lz-string.min.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
+
