@@ -16,13 +16,9 @@ let isMultiSelectMode = false; // Track if in multi-select mode
 let selectedSites = new Set(); // Set of {folderId, siteId}
 let pendingImport = null; // Store parsed bookmarks for import
 let pendingImportStats = null; // Store import optimization stats
-let currentPreviewUrl = null; // Store current preview URL
-let isPreviewMode = false; // Track if preview mode is enabled
 let db = null; // IndexedDB instance
 let searchDebounceTimer = null; // Debounce timer for search
-let intersectionObserver = null; // Intersection observer for lazy loading
-let loadingIframes = new Set(); // Track currently loading iframes
-let maxSimultaneousLoads = 3; // Limit concurrent iframe loads
+let isPreviewMode = false; // Track if preview mode is enabled
 
 // Initialize IndexedDB
 async function initDB() {
@@ -75,10 +71,8 @@ async function loadFromIndexedDB() {
     request.onsuccess = () => {
       const result = request.result;
       if (result && result.folders) {
-        console.log('✅ Loaded from IndexedDB:', result.folders.length, 'folders');
         resolve(result.folders);
       } else {
-        console.log('ℹ️ No data in IndexedDB');
         resolve(null);
       }
     };
@@ -99,8 +93,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   
   await loadFolders();
-  console.log('Folders loaded:', folders.length);
-  console.log('Folders data:', folders);
   
   await loadCurrentTab();
   setupEventListeners();
@@ -112,10 +104,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 function setupEventListeners() {
   // Add folder button
   const addBtn = document.getElementById('addFolderBtn');
-  console.log('Add folder button found:', addBtn);
   if (addBtn) {
     addBtn.addEventListener('click', () => {
-      console.log('Add folder button clicked!');
       openFolderModal();
     });
   } else {
@@ -184,12 +174,7 @@ function setupEventListeners() {
   document.getElementById('importAddBtn').addEventListener('click', () => processImport('add'));
   document.getElementById('importReplaceBtn').addEventListener('click', () => processImport('replace'));
   
-  // Preview modal controls
-  document.getElementById('closePreviewModal').addEventListener('click', closePreviewModal);
-  document.getElementById('closePreviewBtn').addEventListener('click', closePreviewModal);
-  document.getElementById('openPreviewSite').addEventListener('click', openPreviewSiteInTab);
-  
-  // Toggle preview mode
+  // Preview toggle
   document.getElementById('togglePreviewBtn').addEventListener('click', togglePreviewMode);
   
   // Search functionality
@@ -199,13 +184,19 @@ function setupEventListeners() {
   searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value.toLowerCase().trim();
     clearSearchBtn.style.display = searchQuery ? 'flex' : 'none';
-    renderFolders();
+    
+    // Debounce rendering to avoid reloading iframes on every keystroke
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      renderFolders();
+    }, 1000); // Wait 1 second after typing stops
   });
   
   clearSearchBtn.addEventListener('click', () => {
     searchInput.value = '';
     searchQuery = '';
     clearSearchBtn.style.display = 'none';
+    clearTimeout(searchDebounceTimer); // Cancel any pending search
     renderFolders();
     searchInput.focus();
   });
@@ -214,15 +205,11 @@ function setupEventListeners() {
 // Load folders from storage
 async function loadFolders() {
   try {
-    console.log('📂 Loading folders...');
-    
     // Try compressed single item first
     let result = await chrome.storage.sync.get([STORAGE_KEY_COMPRESSED]);
     if (result[STORAGE_KEY_COMPRESSED]) {
-      console.log('📦 Found compressed data in sync storage');
       const decompressed = LZString.decompressFromUTF16(result[STORAGE_KEY_COMPRESSED]);
       folders = JSON.parse(decompressed);
-      console.log('✅ Loaded from SYNC storage (compressed):', folders.length, 'folders');
       return;
     }
     
@@ -230,7 +217,6 @@ async function loadFolders() {
     result = await chrome.storage.sync.get([STORAGE_KEY_CHUNKS]);
     if (result[STORAGE_KEY_CHUNKS]) {
       const chunkCount = result[STORAGE_KEY_CHUNKS];
-      console.log(`📦 Found ${chunkCount} chunks in sync storage`);
       
       // Load all chunks
       const chunkKeys = [];
@@ -247,7 +233,6 @@ async function loadFolders() {
       
       const decompressed = LZString.decompressFromUTF16(compressed);
       folders = JSON.parse(decompressed);
-      console.log('✅ Loaded from SYNC storage (chunked):', folders.length, 'folders');
       return;
     }
     
@@ -255,7 +240,6 @@ async function loadFolders() {
     const indexedDBData = await loadFromIndexedDB();
     if (indexedDBData && indexedDBData.length > 0) {
       folders = indexedDBData;
-      console.log('✅ Loaded from IndexedDB:', folders.length, 'folders');
       return;
     }
     
@@ -263,7 +247,6 @@ async function loadFolders() {
     result = await chrome.storage.sync.get([STORAGE_KEY]);
     if (result[STORAGE_KEY] && result[STORAGE_KEY].length > 0) {
       folders = result[STORAGE_KEY];
-      console.log('✅ Loaded from SYNC storage (legacy):', folders.length, 'folders');
       return;
     }
     
@@ -271,12 +254,10 @@ async function loadFolders() {
     result = await chrome.storage.local.get([STORAGE_KEY]);
     if (result[STORAGE_KEY] && result[STORAGE_KEY].length > 0) {
       folders = result[STORAGE_KEY];
-      console.log('✅ Loaded from LOCAL storage:', folders.length, 'folders');
       return;
     }
     
     folders = [];
-    console.log('ℹ️ No existing folders found');
     
   } catch (error) {
     console.error('❌ Error loading folders:', error);
@@ -486,7 +467,6 @@ async function saveToCollection(folderId) {
 
 // Render folders
 function renderFolders() {
-  console.log('renderFolders called, folders:', folders.length);
   const container = document.getElementById('foldersContainer');
   const emptyState = document.getElementById('emptyState');
   
@@ -497,6 +477,9 @@ function renderFolders() {
     container.classList.remove('preview-mode');
   }
   
+  // Create a render timestamp for iframe cache-busting during search
+  const renderKey = searchQuery ? Date.now() : '';
+  
   if (folders.length === 0) {
     console.log('No folders to render, showing empty state');
     container.innerHTML = '';
@@ -504,7 +487,6 @@ function renderFolders() {
     return;
   }
   
-  console.log('Rendering', folders.length, 'folders');
   emptyState.classList.remove('show');
   
   // Filter folders and sites based on search query
@@ -541,7 +523,7 @@ function renderFolders() {
   }
   
   container.innerHTML = filteredFolders.map(folder => `
-    <div class="folder ${searchQuery && folder.isExpanded ? 'expanded' : ''}" data-folder-id="${folder.id}">
+    <div class="folder ${searchQuery && folder.isExpanded ? 'expanded' : ''} ${folder.isExpanded ? 'expanded' : ''}" data-folder-id="${folder.id}">
       <div class="folder-header folder-drop-zone" data-folder-id="${folder.id}">
         <div class="folder-info">
           <span class="folder-name" data-folder-id="${folder.id}">${highlightText(folder.name, searchQuery)}</span>
@@ -554,7 +536,7 @@ function renderFolders() {
       <div class="folder-content">
         <ul class="site-list">
           ${folder.sites.length === 0 ? '<li class="site-item"><div class="site-info"><div class="site-title" style="color: #999;">No sites yet</div></div></li>' : ''}
-          ${folder.sites.map(site => {
+          ${folder.sites.map((site, siteIndex) => {
             // Cache favicon URL in site object if not exists
             if (!site.faviconUrl) {
               try {
@@ -564,21 +546,34 @@ function renderFolders() {
                 site.faviconUrl = '';
               }
             }
+            
+            // Check if we should show preview (only in preview mode AND folder is expanded)
+            const shouldShowPreview = isPreviewMode && folder.isExpanded;
+            
+            // Add cache-busting parameter during search to force iframe reload
+            const iframeSrc = renderKey 
+              ? `${escapeHtml(site.url)}${site.url.includes('#') ? '' : '#r' + renderKey}`
+              : escapeHtml(site.url);
+            
             return `
             <li class="site-item" draggable="true" data-site-id="${site.id}" data-folder-id="${folder.id}">
-              <div class="site-info site-link" data-url="${escapeHtml(site.url)}">
-                ${isPreviewMode ? `
-                  <iframe class="site-preview-frame lazy-iframe" data-src="${escapeHtml(site.url)}" sandbox="allow-scripts allow-same-origin"></iframe>
-                  <div class="site-title-wrapper">
-                    <img class="site-favicon-preview" src="${site.faviconUrl}" alt="" onerror="this.style.display='none'">
+              ${shouldShowPreview ? `
+                <div class="site-info site-link site-preview-container" data-url="${escapeHtml(site.url)}">
+                  <iframe class="site-preview-frame" src="${iframeSrc}" sandbox="allow-scripts allow-same-origin"></iframe>
+                  <div class="site-title-overlay">
+                    <img class="site-favicon" src="${site.faviconUrl}" alt="">
                     <div class="site-title">${highlightText(site.title, searchQuery)}</div>
                   </div>
-                ` : `
-                  <img class="site-favicon" src="${site.faviconUrl}" alt="" onerror="this.style.display='none'">
-                  <div class="site-title">${highlightText(site.title, searchQuery)}</div>
-                  <div class="site-url">${highlightText(site.url, searchQuery)}</div>
-                `}
-              </div>
+                </div>
+              ` : `
+                <div class="site-info site-link" data-url="${escapeHtml(site.url)}">
+                  <img class="site-favicon" src="${site.faviconUrl}" alt="">
+                  <div>
+                    <div class="site-title">${highlightText(site.title, searchQuery)}</div>
+                    <div class="site-url">${highlightText(site.url, searchQuery)}</div>
+                  </div>
+                </div>
+              `}
               <div class="site-actions">
                 <button class="site-action-btn site-delete-btn" data-folder-id="${folder.id}" data-site-id="${site.id}" title="Remove site">Remove</button>
               </div>
@@ -592,25 +587,6 @@ function renderFolders() {
   
   // Add event listeners after rendering
   attachFolderEventListeners();
-  
-  // Setup lazy loading for iframes in preview mode
-  if (isPreviewMode) {
-    if (intersectionObserver) {
-      document.querySelectorAll('.lazy-iframe').forEach(iframe => {
-        intersectionObserver.observe(iframe);
-      });
-      console.log('Observing', document.querySelectorAll('.lazy-iframe').length, 'iframes for lazy loading');
-    } else {
-      // Fallback: load all iframes immediately if observer not available
-      document.querySelectorAll('.lazy-iframe').forEach(iframe => {
-        const src = iframe.getAttribute('data-src');
-        if (src) {
-          iframe.setAttribute('src', src);
-        }
-      });
-      console.log('Loaded all iframes immediately (no observer)');
-    }
-  }
 }
 
 // Update folder select dropdown (no longer needed but keeping for compatibility)
@@ -630,7 +606,23 @@ function attachFolderEventListeners() {
       }
       const folderElement = this.closest('.folder');
       if (folderElement) {
+        const folderId = folderElement.getAttribute('data-folder-id');
+        const folder = folders.find(f => f.id === folderId);
+        
+        // Toggle expanded state
         folderElement.classList.toggle('expanded');
+        
+        if (folder) {
+          const wasExpanded = folder.isExpanded;
+          folder.isExpanded = folderElement.classList.contains('expanded');
+          
+          console.log('Folder clicked:', folder.name, 'Expanded:', folder.isExpanded);
+          
+          // Re-render in preview mode to load/unload iframes
+          if (isPreviewMode) {
+            renderFolders();
+          }
+        }
       }
     });
   });
@@ -1222,181 +1214,6 @@ function closeImportModal() {
   document.getElementById('importInput').value = '';
 }
 
-// Open preview modal
-function openPreviewModal(url, title) {
-  currentPreviewUrl = url;
-  
-  const modal = document.getElementById('previewModal');
-  const previewTitle = document.getElementById('previewTitle');
-  const previewFrame = document.getElementById('previewFrame');
-  const previewLoading = document.querySelector('.preview-loading');
-  const previewError = document.querySelector('.preview-error');
-  
-  // Set title
-  previewTitle.textContent = title || 'Site Preview';
-  
-  // Reset state
-  previewFrame.style.display = 'none';
-  previewLoading.style.display = 'block';
-  previewError.style.display = 'none';
-  
-  // Load iframe
-  previewFrame.src = url;
-  
-  // Handle iframe load
-  previewFrame.onload = function() {
-    previewLoading.style.display = 'none';
-    previewFrame.style.display = 'block';
-  };
-  
-  // Handle iframe error (some sites block embedding)
-  previewFrame.onerror = function() {
-    previewLoading.style.display = 'none';
-    previewError.style.display = 'block';
-  };
-  
-  // Timeout for sites that don't allow embedding
-  setTimeout(() => {
-    if (previewLoading.style.display === 'block') {
-      previewLoading.style.display = 'none';
-      previewFrame.style.display = 'block';
-    }
-  }, 3000);
-  
-  modal.classList.add('show');
-}
-
-// Close preview modal
-function closePreviewModal() {
-  const modal = document.getElementById('previewModal');
-  const previewFrame = document.getElementById('previewFrame');
-  
-  modal.classList.remove('show');
-  previewFrame.src = '';
-  currentPreviewUrl = null;
-}
-
-// Open preview site in new tab
-function openPreviewSiteInTab() {
-  if (currentPreviewUrl) {
-    chrome.tabs.create({ url: currentPreviewUrl });
-    closePreviewModal();
-  }
-}
-
-// Load iframe with timeout
-function loadIframeWithTimeout(iframe) {
-  const src = iframe.getAttribute('data-src');
-  if (!src || iframe.getAttribute('data-loaded') || loadingIframes.size >= maxSimultaneousLoads) {
-    return;
-  }
-  
-  loadingIframes.add(iframe);
-  console.log('Loading iframe:', src, `(${loadingIframes.size}/${maxSimultaneousLoads})`);
-  
-  // Mark as loading
-  iframe.setAttribute('data-loading', 'true');
-  iframe.parentElement.classList.add('iframe-loading');
-  
-  // Set timeout to abort loading after 5 seconds
-  const timeoutId = setTimeout(() => {
-    if (iframe.getAttribute('data-loading') === 'true') {
-      console.log('Iframe timeout, showing fallback:', src);
-      iframe.setAttribute('data-loaded', 'failed');
-      iframe.setAttribute('data-loading', 'false');
-      iframe.parentElement.classList.remove('iframe-loading');
-      iframe.parentElement.classList.add('iframe-failed');
-      loadingIframes.delete(iframe);
-      // Try to load next iframe in queue
-      processNextIframe();
-    }
-  }, 5000); // 5 second timeout
-  
-  // Load the iframe
-  iframe.setAttribute('src', src);
-  
-  // Handle successful load
-  iframe.onload = function() {
-    clearTimeout(timeoutId);
-    iframe.setAttribute('data-loaded', 'success');
-    iframe.setAttribute('data-loading', 'false');
-    iframe.parentElement.classList.remove('iframe-loading');
-    iframe.parentElement.classList.add('iframe-loaded');
-    loadingIframes.delete(iframe);
-    console.log('Iframe loaded successfully:', src);
-    // Try to load next iframe in queue
-    processNextIframe();
-  };
-  
-  // Handle load error
-  iframe.onerror = function() {
-    clearTimeout(timeoutId);
-    iframe.setAttribute('data-loaded', 'failed');
-    iframe.setAttribute('data-loading', 'false');
-    iframe.parentElement.classList.remove('iframe-loading');
-    iframe.parentElement.classList.add('iframe-failed');
-    loadingIframes.delete(iframe);
-    console.log('Iframe failed to load:', src);
-    // Try to load next iframe in queue
-    processNextIframe();
-  };
-}
-
-// Process next iframe in queue
-function processNextIframe() {
-  if (loadingIframes.size >= maxSimultaneousLoads) return;
-  
-  const pendingIframes = document.querySelectorAll('.lazy-iframe:not([data-loaded]):not([data-loading="true"])');
-  if (pendingIframes.length > 0) {
-    // Find the first visible iframe that hasn't been loaded
-    for (let iframe of pendingIframes) {
-      const rect = iframe.getBoundingClientRect();
-      if (rect.top < window.innerHeight + 200) { // Within viewport + 200px buffer
-        loadIframeWithTimeout(iframe);
-        break;
-      }
-    }
-  }
-}
-
-// Initialize Intersection Observer for lazy loading
-function initIntersectionObserver() {
-  if ('IntersectionObserver' in window) {
-    intersectionObserver = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          const iframe = entry.target;
-          if (!iframe.getAttribute('data-loaded') && !iframe.getAttribute('data-loading')) {
-            loadIframeWithTimeout(iframe);
-            intersectionObserver.unobserve(iframe);
-          }
-        }
-      });
-    }, {
-      root: null,
-      rootMargin: '200px', // Start loading 200px before entering viewport
-      threshold: 0.01
-    });
-  } else {
-    console.warn('IntersectionObserver not supported, using fallback');
-  }
-}
-
-// Toggle preview mode
-function togglePreviewMode() {
-  isPreviewMode = !isPreviewMode;
-  const btn = document.getElementById('togglePreviewBtn');
-  
-  if (isPreviewMode) {
-    btn.classList.add('active');
-  } else {
-    btn.classList.remove('active');
-  }
-  
-  // Re-render with new view
-  renderFolders();
-}
-
 // Process import with selected mode
 async function processImport(mode) {
   if (!pendingImport) return;
@@ -1661,6 +1478,21 @@ function parseBookmarksInDL(dlElement, sitesArray) {
       });
     }
   });
+}
+
+// Toggle preview mode
+function togglePreviewMode() {
+  isPreviewMode = !isPreviewMode;
+  const btn = document.getElementById('togglePreviewBtn');
+  
+  if (isPreviewMode) {
+    btn.classList.add('active');
+  } else {
+    btn.classList.remove('active');
+  }
+  
+  // Re-render to show/hide previews
+  renderFolders();
 }
 
 function showNotification(message, type = 'info') {
