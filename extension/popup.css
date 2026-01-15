@@ -584,6 +584,15 @@ h1 {
   display: none;
 }
 
+/* Lazy loading state for preview iframes */
+.preview-mode .site-preview-container.lazy-loading {
+  background: #f5f5f5;
+}
+
+.preview-mode .lazy-iframe[data-src]:not([src]) {
+  opacity: 0.2;
+}
+
 /* Empty State */
 .empty-state {
   display: none;

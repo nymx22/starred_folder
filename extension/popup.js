@@ -189,11 +189,17 @@ function setupEventListeners() {
     searchQuery = e.target.value.toLowerCase().trim();
     clearSearchBtn.style.display = searchQuery ? 'flex' : 'none';
     
-    // Debounce rendering to avoid reloading iframes on every keystroke
     clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = setTimeout(() => {
-      renderFolders();
-    }, 1000); // Wait 1 second after typing stops
+    
+    // In list view, render instantly (no iframes to load)
+    // In preview mode, debounce to avoid reloading iframes on every keystroke
+    if (isPreviewMode) {
+      searchDebounceTimer = setTimeout(() => {
+        renderFolders();
+      }, 600); // Reduced to 600ms for faster preview updates
+    } else {
+      renderFolders(); // Instant in list view
+    }
   });
   
   clearSearchBtn.addEventListener('click', () => {
@@ -481,9 +487,6 @@ function renderFolders() {
     container.classList.remove('preview-mode');
   }
   
-  // Create a render timestamp for iframe cache-busting during search
-  const renderKey = searchQuery ? Date.now() : '';
-  
   if (folders.length === 0) {
     console.log('No folders to render, showing empty state');
     container.innerHTML = '';
@@ -511,9 +514,15 @@ function renderFolders() {
       // Include folder if name matches or has matching sites
       if (folderMatches || filteredSites.length > 0) {
         hasResults = true;
+        
+        // In preview mode during search, limit to first 20 sites per folder to avoid loading too many iframes
+        const sitesToShow = (isPreviewMode && searchQuery) 
+          ? (folderMatches ? folder.sites.slice(0, 20) : filteredSites.slice(0, 20))
+          : (folderMatches ? folder.sites : filteredSites);
+        
         return {
           ...folder,
-          sites: folderMatches ? folder.sites : filteredSites,
+          sites: sitesToShow,
           isExpanded: true // Auto-expand folders with matches
         };
       }
@@ -554,16 +563,18 @@ function renderFolders() {
             // Check if we should show preview (only in preview mode AND folder is expanded)
             const shouldShowPreview = isPreviewMode && folder.isExpanded;
             
-            // Add cache-busting parameter during search to force iframe reload
-            const iframeSrc = renderKey 
-              ? `${escapeHtml(site.url)}${site.url.includes('#') ? '' : '#r' + renderKey}`
-              : escapeHtml(site.url);
+            // Load first 4 iframes immediately (2 rows), lazy load the rest
+            const loadImmediately = siteIndex < 4;
+            const iframeAttr = loadImmediately 
+              ? `src="${escapeHtml(site.url)}"` 
+              : `data-src="${escapeHtml(site.url)}"`;
+            const lazyClass = loadImmediately ? '' : 'lazy-loading';
             
             return `
             <li class="site-item" draggable="true" data-site-id="${site.id}" data-folder-id="${folder.id}">
               ${shouldShowPreview ? `
-                <div class="site-info site-link site-preview-container" data-url="${escapeHtml(site.url)}">
-                  <iframe class="site-preview-frame" src="${iframeSrc}" sandbox="allow-scripts allow-same-origin"></iframe>
+                <div class="site-info site-link site-preview-container ${lazyClass}" data-url="${escapeHtml(site.url)}">
+                  <iframe class="site-preview-frame lazy-iframe" ${iframeAttr} sandbox="allow-scripts allow-same-origin"></iframe>
                   <div class="site-title-overlay">
                     <img class="site-favicon" src="${site.faviconUrl}" alt="">
                     <div class="site-title">${highlightText(site.title, searchQuery)}</div>
@@ -591,6 +602,52 @@ function renderFolders() {
   
   // Add event listeners after rendering
   attachFolderEventListeners();
+  
+  // Load remaining iframes progressively in preview mode
+  if (isPreviewMode) {
+    loadLazyIframes();
+  }
+}
+
+// Progressively load lazy iframes (after first 5)
+function loadLazyIframes() {
+  const lazyIframes = document.querySelectorAll('.lazy-iframe[data-src]:not([src])');
+  
+  if (lazyIframes.length === 0) return;
+  
+  let currentIndex = 0;
+  const batchSize = 3; // Load 3 at a time for smooth experience
+  const delayBetweenBatches = 400; // 400ms between batches
+  
+  function loadNextBatch() {
+    const endIndex = Math.min(currentIndex + batchSize, lazyIframes.length);
+    
+    for (let i = currentIndex; i < endIndex; i++) {
+      const iframe = lazyIframes[i];
+      const src = iframe.getAttribute('data-src');
+      
+      if (src) {
+        // Remove lazy-loading class from container
+        const container = iframe.closest('.site-preview-container');
+        if (container) {
+          container.classList.remove('lazy-loading');
+        }
+        
+        iframe.src = src;
+        iframe.removeAttribute('data-src');
+      }
+    }
+    
+    currentIndex = endIndex;
+    
+    // Schedule next batch if there are more iframes to load
+    if (currentIndex < lazyIframes.length) {
+      setTimeout(loadNextBatch, delayBetweenBatches);
+    }
+  }
+  
+  // Start loading after a short delay to let first 5 render
+  setTimeout(loadNextBatch, 200);
 }
 
 // Update folder select dropdown (no longer needed but keeping for compatibility)
