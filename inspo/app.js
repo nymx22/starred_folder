@@ -1,5 +1,8 @@
-// Storage key
-const STORAGE_KEY = 'inspo_images';
+// IndexedDB setup
+const DB_NAME = 'InspoImagesDB';
+const DB_VERSION = 1;
+const STORE_NAME = 'images';
+let db = null;
 
 // State
 let images = [];
@@ -7,9 +10,56 @@ let currentImageId = null;
 let searchQuery = '';
 let currentFilter = 'all';
 
+// Initialize IndexedDB
+async function initDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      db = request.result;
+      resolve(db);
+    };
+    
+    request.onupgradeneeded = (event) => {
+      const db = event.target.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const objectStore = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        objectStore.createIndex('createdAt', 'createdAt', { unique: false });
+        objectStore.createIndex('favorite', 'favorite', { unique: false });
+      }
+    };
+  });
+}
+
+// Migrate from localStorage to IndexedDB if needed
+async function migrateFromLocalStorage() {
+  const LEGACY_KEY = 'inspo_images';
+  const legacyData = localStorage.getItem(LEGACY_KEY);
+  
+  if (!legacyData) return;
+  
+  try {
+    const oldImages = JSON.parse(legacyData);
+    console.log(`Migrating ${oldImages.length} images from localStorage to IndexedDB...`);
+    
+    for (const image of oldImages) {
+      await saveImage(image);
+    }
+    
+    // Remove old data after successful migration
+    localStorage.removeItem(LEGACY_KEY);
+    console.log('Migration completed successfully!');
+  } catch (error) {
+    console.error('Error migrating data:', error);
+  }
+}
+
 // Initialize
-document.addEventListener('DOMContentLoaded', () => {
-  loadImages();
+document.addEventListener('DOMContentLoaded', async () => {
+  await initDB();
+  await migrateFromLocalStorage();
+  await loadImages();
   setupEventListeners();
   renderImages();
 });
@@ -99,17 +149,27 @@ function setupEventListeners() {
     });
   });
   
-  // Paste functionality
-  document.addEventListener('paste', (e) => {
-    const items = e.clipboardData.items;
+  // Paste functionality - works anywhere on the page
+  window.addEventListener('paste', (e) => {
+    // Don't intercept paste if user is typing in an input/textarea
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+      return;
+    }
+    
+    const items = e.clipboardData?.items;
+    if (!items) return;
     
     for (let i = 0; i < items.length; i++) {
       if (items[i].type.indexOf('image') !== -1) {
+        e.preventDefault();
         const blob = items[i].getAsFile();
-        handlePastedImage(blob);
+        if (blob) {
+          handlePastedImage(blob);
+        }
+        break;
       }
     }
-  });
+  }, true); // Use capture phase to catch event early
 }
 
 // Handle file uploads
@@ -118,7 +178,7 @@ function handleFiles(files) {
     if (file.type.startsWith('image/')) {
       const reader = new FileReader();
       
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         const newImage = {
           id: generateId(),
           data: e.target.result, // Base64 image data
@@ -130,10 +190,15 @@ function handleFiles(files) {
           updatedAt: Date.now()
         };
         
-        images.unshift(newImage);
-        saveImages();
-        renderImages();
-        showNotification('Image added!');
+        try {
+          await saveImage(newImage);
+          images.unshift(newImage);
+          renderImages();
+          showNotification('Image added!');
+        } catch (error) {
+          console.error('Error saving image:', error);
+          showNotification('Error saving image');
+        }
       };
       
       reader.readAsDataURL(file);
@@ -145,7 +210,7 @@ function handleFiles(files) {
 function handlePastedImage(blob) {
   const reader = new FileReader();
   
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     const newImage = {
       id: generateId(),
       data: e.target.result,
@@ -157,10 +222,15 @@ function handlePastedImage(blob) {
       updatedAt: Date.now()
     };
     
-    images.unshift(newImage);
-    saveImages();
-    renderImages();
-    showNotification('Image pasted!');
+    try {
+      await saveImage(newImage);
+      images.unshift(newImage);
+      renderImages();
+      showNotification('Image pasted!');
+    } catch (error) {
+      console.error('Error saving pasted image:', error);
+      showNotification('Error saving image');
+    }
   };
   
   reader.readAsDataURL(blob);
@@ -183,15 +253,51 @@ function showNotification(message) {
   }, 2000);
 }
 
-// Load images from localStorage
-function loadImages() {
-  const stored = localStorage.getItem(STORAGE_KEY);
-  images = stored ? JSON.parse(stored) : [];
+// Load images from IndexedDB
+async function loadImages() {
+  if (!db) await initDB();
+  
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readonly');
+    const objectStore = transaction.objectStore(STORE_NAME);
+    const request = objectStore.getAll();
+    
+    request.onsuccess = () => {
+      images = request.result || [];
+      // Sort by createdAt descending (newest first)
+      images.sort((a, b) => b.createdAt - a.createdAt);
+      resolve();
+    };
+    request.onerror = () => reject(request.error);
+  });
 }
 
-// Save images to localStorage
-function saveImages() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(images));
+// Save single image to IndexedDB
+async function saveImage(image) {
+  if (!db) await initDB();
+  
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const objectStore = transaction.objectStore(STORE_NAME);
+    const request = objectStore.put(image);
+    
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+// Delete image from IndexedDB
+async function deleteImageFromDB(imageId) {
+  if (!db) await initDB();
+  
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const objectStore = transaction.objectStore(STORE_NAME);
+    const request = objectStore.delete(imageId);
+    
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
 }
 
 // Render images grid
@@ -274,7 +380,7 @@ function closeImageModal() {
 }
 
 // Save current image data
-function saveCurrentImageData() {
+async function saveCurrentImageData() {
   if (!currentImageId) return;
   
   const image = images.find(img => img.id === currentImageId);
@@ -288,12 +394,16 @@ function saveCurrentImageData() {
   
   image.updatedAt = Date.now();
   
-  saveImages();
-  renderImages();
+  try {
+    await saveImage(image);
+    renderImages();
+  } catch (error) {
+    console.error('Error updating image:', error);
+  }
 }
 
 // Toggle favorite
-function toggleFavorite() {
+async function toggleFavorite() {
   if (!currentImageId) return;
   
   const image = images.find(img => img.id === currentImageId);
@@ -304,8 +414,12 @@ function toggleFavorite() {
   const favBtn = document.getElementById('toggleFavorite');
   favBtn.textContent = image.favorite ? '⭐ Unfavorite' : '⭐ Favorite';
   
-  saveImages();
-  renderImages();
+  try {
+    await saveImage(image);
+    renderImages();
+  } catch (error) {
+    console.error('Error toggling favorite:', error);
+  }
 }
 
 // Download image
@@ -322,15 +436,21 @@ function downloadImage() {
 }
 
 // Delete image
-function deleteImage() {
+async function deleteImage() {
   if (!currentImageId) return;
   
   if (!confirm('Are you sure you want to delete this image?')) return;
   
-  images = images.filter(img => img.id !== currentImageId);
-  saveImages();
-  closeImageModal();
-  renderImages();
+  try {
+    await deleteImageFromDB(currentImageId);
+    images = images.filter(img => img.id !== currentImageId);
+    closeImageModal();
+    renderImages();
+    showNotification('Image deleted');
+  } catch (error) {
+    console.error('Error deleting image:', error);
+    showNotification('Error deleting image');
+  }
 }
 
 // Utility functions

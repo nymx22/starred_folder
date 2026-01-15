@@ -177,6 +177,10 @@ function setupEventListeners() {
   // Preview toggle
   document.getElementById('togglePreviewBtn').addEventListener('click', togglePreviewMode);
   
+  // Move to modal controls
+  document.getElementById('closeMoveToModal').addEventListener('click', closeMoveToModal);
+  document.getElementById('cancelMoveToBtn').addEventListener('click', closeMoveToModal);
+  
   // Search functionality
   const searchInput = document.getElementById('searchInput');
   const clearSearchBtn = document.getElementById('clearSearchBtn');
@@ -868,7 +872,7 @@ function setupDragAndDrop() {
           enterMultiSelectMode();
         }
         toggleSiteSelection(folderId, siteId, this);
-      }, 3000); // 3 seconds
+      }, 2000); // 2 seconds
       
       this.classList.add('selecting');
     });
@@ -1057,19 +1061,50 @@ async function deleteSelectedSites() {
 function showMoveSelectedMenu() {
   if (selectedSites.size === 0) return;
   
-  // Create a simple dropdown
-  const folderNames = folders.map(f => f.name).join('\n');
-  const targetFolder = prompt(`Move ${selectedSites.size} site(s) to which collection?\n\nAvailable collections:\n${folderNames}\n\nEnter collection name:`);
+  const modal = document.getElementById('moveToModal');
+  const countSpan = document.getElementById('moveToCount');
+  const collectionsList = document.getElementById('moveToCollectionsList');
   
-  if (!targetFolder) return;
+  // Update count
+  countSpan.textContent = selectedSites.size;
   
-  const target = folders.find(f => f.name.toLowerCase() === targetFolder.toLowerCase());
-  if (!target) {
-    alert('Collection not found');
-    return;
-  }
+  // Get source folder IDs (folders that contain selected sites)
+  const sourceFolderIds = new Set();
+  selectedSites.forEach(siteKey => {
+    const [folderId] = siteKey.split(':');
+    sourceFolderIds.add(folderId);
+  });
   
-  moveSelectedSitesToFolder(target.id);
+  // Render collections list (exclude source folders if all sites are from one folder)
+  collectionsList.innerHTML = folders.map(folder => {
+    // Don't show the source folder if all selected sites are from it
+    if (sourceFolderIds.size === 1 && sourceFolderIds.has(folder.id)) {
+      return '';
+    }
+    
+    return `
+      <div class="move-to-item" data-folder-id="${folder.id}">
+        <span class="move-to-item-name">${escapeHtml(folder.name)}</span>
+        <span class="move-to-item-count">${folder.sites.length}</span>
+      </div>
+    `;
+  }).join('');
+  
+  // Add click handlers to collection items
+  document.querySelectorAll('.move-to-item').forEach(item => {
+    item.addEventListener('click', function() {
+      const targetFolderId = this.getAttribute('data-folder-id');
+      moveSelectedSitesToFolder(targetFolderId);
+      closeMoveToModal();
+    });
+  });
+  
+  modal.classList.add('show');
+}
+
+function closeMoveToModal() {
+  const modal = document.getElementById('moveToModal');
+  modal.classList.remove('show');
 }
 
 // Move selected sites to a folder

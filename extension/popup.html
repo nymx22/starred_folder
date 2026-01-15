@@ -135,6 +135,27 @@
     </div>
   </div>
 
+  <!-- Modal for moving selected sites -->
+  <div id="moveToModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Move to Collection</h2>
+        <button class="close-btn" id="closeMoveToModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-bottom: 16px; color: #666; font-size: 14px;">
+          Select a collection to move <span id="moveToCount">0</span> site(s) to:
+        </p>
+        <div id="moveToCollectionsList" class="move-to-list">
+          <!-- Collections will be dynamically inserted here -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="cancelMoveToBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <script src="lz-string.min.js"></script>
   <script src="popup.js"></script>
 </body>

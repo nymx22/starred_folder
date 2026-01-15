@@ -794,6 +794,53 @@ h1 {
   width: 100%;
 }
 
+/* Move To Modal List */
+.move-to-list {
+  max-height: 400px;
+  overflow-y: auto;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  background: white;
+}
+
+.move-to-item {
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  cursor: pointer;
+  transition: background 0.3s ease;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.move-to-item:last-child {
+  border-bottom: none;
+}
+
+.move-to-item:hover {
+  background: #f8f9fa;
+}
+
+.move-to-item:active {
+  background: #e0e0e0;
+}
+
+.move-to-item-name {
+  font-weight: 500;
+  font-size: 14px;
+  color: #333;
+  flex: 1;
+}
+
+.move-to-item-count {
+  font-size: 12px;
+  color: #666;
+  background: #e0e0e0;
+  padding: 2px 8px;
+  border-radius: 10px;
+  margin-left: 8px;
+}
+
 /* Search highlighting */
 .search-highlight {
   background-color: #fff59d;
